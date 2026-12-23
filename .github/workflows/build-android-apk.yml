@@ -3,13 +3,8 @@ name: Build SignalGrid Android APK
 on:
   push:
     branches: [ main, master ]
-    paths:
-      - 'mobile_flutter/**'
-      - '.github/workflows/build-android-apk.yml'
   pull_request:
     branches: [ main, master ]
-    paths:
-      - 'mobile_flutter/**'
   workflow_dispatch:
 
 jobs:
@@ -52,4 +47,5 @@ jobs:
         with:
           name: SignalGrid-Android-APK
           path: mobile_flutter/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
           retention-days: 30
