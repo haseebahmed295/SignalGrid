@@ -1,0 +1,667 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SignalGrid — Live OSM Network Operations</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    :root {
+      --canvas: #f8fafc;
+      --surface: #ffffff;
+      --muted-bg: #f1f5f9;
+      --border: #e2e8f0;
+      --ink: #0f172a;
+      --ink-muted: #64748b;
+      --ink-subtle: #94a3b8;
+      --accent: #f97316;
+      --accent-soft: #fff7ed;
+      --good: #10b981;
+      --good-soft: #ecfdf5;
+      --mod: #f59e0b;
+      --mod-soft: #fffbeb;
+      --poor: #ef4444;
+      --poor-soft: #fef2f2;
+      --shadow-card: 0 10px 28px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.04);
+      --shadow-pill: 0 4px 14px rgba(15, 23, 42, 0.07);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--canvas);
+      color: var(--ink);
+      height: 100vh;
+      overflow: hidden;
+    }
+    #map {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+    }
+    /* Floating HUD Layer */
+    .hud-top {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      right: 16px;
+      z-index: 500;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      pointer-events: none;
+    }
+    .pill-group {
+      pointer-events: auto;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 8px 12px;
+      box-shadow: var(--shadow-pill);
+    }
+    .brand-icon {
+      width: 32px;
+      height: 32px;
+      border-radius: 10px;
+      background: var(--accent);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 15px;
+    }
+    .brand-title { font-size: 14px; font-weight: 800; line-height: 1.1; }
+    .brand-sub { font-size: 11px; color: var(--ink-muted); }
+    .divider-v { width: 1px; height: 22px; background: var(--border); }
+    .search-input {
+      border: none;
+      outline: none;
+      font-size: 13px;
+      color: var(--ink);
+      background: transparent;
+      width: 210px;
+    }
+    .segmented {
+      display: flex;
+      gap: 4px;
+      background: var(--muted-bg);
+      padding: 3px;
+      border-radius: 10px;
+    }
+    .seg-btn {
+      border: none;
+      background: transparent;
+      color: var(--ink-muted);
+      font-size: 12px;
+      font-weight: 700;
+      padding: 6px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    .seg-btn.active {
+      background: var(--ink);
+      color: #fff;
+    }
+    .live-badge {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--ink);
+      padding: 0 4px;
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+
+    /* Left Panel ("Network now" — Image 5 style) */
+    .panel-left {
+      position: fixed;
+      top: 78px;
+      left: 16px;
+      width: 276px;
+      max-height: calc(100vh - 156px);
+      overflow-y: auto;
+      z-index: 500;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 16px;
+      box-shadow: var(--shadow-card);
+    }
+    .panel-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .panel-title { font-size: 15px; font-weight: 800; }
+    .count-chip {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--ink-muted);
+      background: var(--muted-bg);
+      padding: 3px 8px;
+      border-radius: 8px;
+    }
+    .tri-stats {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .tri-label {
+      font-size: 11px;
+      color: var(--ink-muted);
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      margin-bottom: 2px;
+    }
+    .tri-val { font-size: 20px; font-weight: 800; }
+    .section-cap {
+      font-size: 10px;
+      font-weight: 800;
+      color: var(--ink-subtle);
+      letter-spacing: 0.6px;
+      text-transform: uppercase;
+      margin-bottom: 10px;
+    }
+    .zone-row {
+      margin-bottom: 11px;
+      cursor: pointer;
+      padding: 4px;
+      border-radius: 8px;
+      transition: background 0.15s;
+    }
+    .zone-row:hover { background: var(--muted-bg); }
+    .zone-row-top {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      margin-bottom: 5px;
+    }
+    .bar-track {
+      height: 6px;
+      background: var(--muted-bg);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    .bar-fill { height: 100%; border-radius: 4px; }
+    .alert-box {
+      margin-top: 12px;
+      background: var(--poor-soft);
+      border: 1px solid #fecaca;
+      border-radius: 12px;
+      padding: 10px 12px;
+      font-size: 11.5px;
+      color: #991b1b;
+      display: none;
+    }
+
+    /* Right Panel (Selected Zone / Live Location — Image 5 style) */
+    .panel-right {
+      position: fixed;
+      top: 78px;
+      right: 16px;
+      width: 286px;
+      z-index: 500;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 16px;
+      box-shadow: var(--shadow-card);
+    }
+    .status-pill {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 20px;
+    }
+    .ring-row {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin: 14px 0;
+    }
+    .kv-list { flex: 1; font-size: 12px; }
+    .kv-item {
+      display: flex;
+      justify-content: space-between;
+      padding: 3px 0;
+    }
+    .kv-k { color: var(--ink-muted); }
+    .kv-v { font-weight: 700; }
+    .btn-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .btn-ghost {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 12px;
+      font-weight: 700;
+      padding: 9px 10px;
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .btn-primary {
+      border: none;
+      background: var(--accent);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 9px 10px;
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .btn-primary:hover, .btn-ghost:hover { opacity: 0.92; }
+
+    /* Bottom Legend + Hourly Timeline Pill */
+    .legend-pill {
+      position: fixed;
+      bottom: 18px;
+      left: 16px;
+      z-index: 500;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 8px 12px;
+      box-shadow: var(--shadow-pill);
+      display: flex;
+      gap: 12px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--ink-muted);
+    }
+    .hourly-pill {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 500;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 10px 16px;
+      box-shadow: var(--shadow-card);
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      min-width: 340px;
+    }
+    .hourly-bars {
+      display: flex;
+      align-items: flex-end;
+      gap: 4px;
+      height: 28px;
+      flex: 1;
+    }
+    .h-bar {
+      flex: 1;
+      min-width: 7px;
+      background: #cbd5e1;
+      border-radius: 3px;
+    }
+    .h-bar.peak { background: var(--accent); }
+
+    /* Custom Charcoal Cluster Badge on Map */
+    .cluster-badge {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: #0f172a;
+      color: #ffffff;
+      border: 2.5px solid #ffffff;
+      box-shadow: 0 3px 10px rgba(15, 23, 42, 0.25);
+      display: grid;
+      place-items: center;
+      font-size: 11px;
+      font-weight: 800;
+      position: relative;
+    }
+    .cluster-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      position: absolute;
+      top: -1px;
+      right: -1px;
+      border: 1.5px solid #0f172a;
+    }
+    @media (max-width: 900px) {
+      .panel-left, .hourly-pill { display: none; }
+      .panel-right { width: calc(100vw - 32px); top: auto; bottom: 16px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+
+  <!-- Top Floating Operations Bar -->
+  <div class="hud-top">
+    <div class="pill-group">
+      <div class="brand-icon">SG</div>
+      <div>
+        <div class="brand-title">SignalGrid</div>
+        <div class="brand-sub" id="subStatus">Live OSM Operations</div>
+      </div>
+      <div class="divider-v"></div>
+      <input id="apiUrl" class="search-input" type="text" value="https://signalgrid-worker.quicktiptech.workers.dev" />
+    </div>
+
+    <div class="pill-group">
+      <div class="segmented" id="netTabs">
+        <button class="seg-btn active" data-net="">All</button>
+        <button class="seg-btn" data-net="wifi">Wi-Fi</button>
+        <button class="seg-btn" data-net="cellular">Cellular</button>
+      </div>
+      <div class="divider-v"></div>
+      <div class="live-badge">
+        <span class="dot" style="background: var(--good)"></span>
+        <span id="liveClock">Live</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Left Floating Panel: Zone Quality Overview -->
+  <aside class="panel-left">
+    <div class="panel-head">
+      <div class="panel-title">Network now</div>
+      <div class="count-chip" id="totalProbesChip">0 probes</div>
+    </div>
+    <div class="tri-stats">
+      <div>
+        <div class="tri-label"><span class="dot" style="background:var(--good)"></span>Fast</div>
+        <div class="tri-val" id="fastCount">0</div>
+      </div>
+      <div>
+        <div class="tri-label"><span class="dot" style="background:var(--mod)"></span>Moderate</div>
+        <div class="tri-val" id="modCount">0</div>
+      </div>
+      <div>
+        <div class="tri-label"><span class="dot" style="background:var(--poor)"></span>Slow</div>
+        <div class="tri-val" id="poorCount">0</div>
+      </div>
+    </div>
+
+    <div class="section-cap">Top Mapped Zones</div>
+    <div id="zoneList"></div>
+    <div class="alert-box" id="outageAlert"></div>
+  </aside>
+
+  <!-- Right Floating Panel: Zone Inspector / Your Location -->
+  <aside class="panel-right">
+    <div class="panel-head" style="margin-bottom:4px">
+      <div>
+        <div class="panel-title" id="cardTitle">Select a zone</div>
+        <div class="brand-sub" id="cardSub">Click any map badge or locate yourself</div>
+      </div>
+      <span class="status-pill" id="cardPill" style="background:var(--muted-bg);color:var(--ink-muted)">Idle</span>
+    </div>
+
+    <div class="ring-row">
+      <svg width="72" height="72" viewBox="0 0 72 72">
+        <circle cx="36" cy="36" r="30" fill="none" stroke="#f1f5f9" stroke-width="6.5" />
+        <circle id="ringArc" cx="36" cy="36" r="30" fill="none" stroke="#10b981" stroke-width="6.5"
+          stroke-linecap="round" stroke-dasharray="188.5" stroke-dashoffset="188.5"
+          transform="rotate(-90 36 36)" />
+        <text id="ringText" x="36" y="40" text-anchor="middle" font-size="16" font-weight="800" fill="#0f172a">--</text>
+      </svg>
+      <div class="kv-list">
+        <div class="kv-item"><span class="kv-k">Download</span><span class="kv-v" id="kvDl">--</span></div>
+        <div class="kv-item"><span class="kv-k">Upload</span><span class="kv-v" id="kvUl">--</span></div>
+        <div class="kv-item"><span class="kv-k">Latency</span><span class="kv-v" id="kvLat">--</span></div>
+        <div class="kv-item"><span class="kv-k">Packet loss</span><span class="kv-v" id="kvLoss">--</span></div>
+      </div>
+    </div>
+
+    <div class="brand-sub" id="userGpsLine" style="margin-bottom:8px">GPS: Click "My Location" to lock pin</div>
+    <div class="btn-row">
+      <button class="btn-ghost" onclick="locateUser()">My Location</button>
+      <button class="btn-primary" onclick="loadAll()">Refresh Live</button>
+    </div>
+  </aside>
+
+  <!-- Bottom Legend -->
+  <div class="legend-pill">
+    <span><span class="dot" style="background:var(--good)"></span> Fast (75+)</span>
+    <span><span class="dot" style="background:var(--mod)"></span> Moderate (40-74)</span>
+    <span><span class="dot" style="background:var(--poor)"></span> Slow / Outage (&lt;40)</span>
+  </div>
+
+  <!-- Bottom Hourly Activity Pill -->
+  <div class="hourly-pill">
+    <div>
+      <div class="brand-title" style="font-size:12px">Probes by hour</div>
+      <div class="brand-sub" id="hourlyMeta">Waiting for hourly data</div>
+    </div>
+    <div class="hourly-bars" id="hourlyBars"></div>
+  </div>
+
+  <script>
+    const map = L.map("map", { zoomControl: false }).setView([31.5204, 74.3587], 14);
+    L.control.zoom({ position: "bottomright" }).addTo(map);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: "&copy; OpenStreetMap contributors",
+      maxZoom: 19,
+    }).addTo(map);
+
+    const heatLayer = L.layerGroup().addTo(map);
+    const userLayer = L.layerGroup().addTo(map);
+    let activeNet = "";
+    let allCells = [];
+
+    function qColor(s) {
+      if (s >= 75) return "#10b981";
+      if (s >= 40) return "#f59e0b";
+      return "#ef4444";
+    }
+    function qSoft(s) {
+      if (s >= 75) return "#ecfdf5";
+      if (s >= 40) return "#fffbeb";
+      return "#fef2f2";
+    }
+    function qLabel(s) {
+      if (s >= 75) return "Fast";
+      if (s >= 40) return "Moderate";
+      return "Slow";
+    }
+
+    function selectZone(c) {
+      document.getElementById("cardTitle").textContent = c.provider_name;
+      document.getElementById("cardSub").textContent = `${c.grid_id} • ${c.network_type.toUpperCase()} • ${c.sample_count} samples`;
+      const pill = document.getElementById("cardPill");
+      pill.textContent = qLabel(c.quality_score);
+      pill.style.background = qSoft(c.quality_score);
+      pill.style.color = qColor(c.quality_score);
+
+      const arc = document.getElementById("ringArc");
+      const pct = Math.max(0, Math.min(100, c.quality_score));
+      arc.style.stroke = qColor(pct);
+      arc.setAttribute("stroke-dashoffset", String(188.5 * (1 - pct / 100)));
+      document.getElementById("ringText").textContent = `${Math.round(pct)}%`;
+
+      document.getElementById("kvDl").textContent = `${c.avg_download_mbps.toFixed(2)} Mbps`;
+      document.getElementById("kvUl").textContent = `${c.avg_upload_mbps.toFixed(2)} Mbps`;
+      document.getElementById("kvLat").textContent = `${Math.round(c.avg_latency_ms)} ms`;
+      document.getElementById("kvLoss").textContent = `${c.avg_packet_loss_pct.toFixed(1)}%`;
+    }
+
+    async function loadHeatmap() {
+      const base = document.getElementById("apiUrl").value.replace(/\/$/, "");
+      const q = activeNet ? `?network=${activeNet}` : "";
+      const res = await fetch(`${base}/api/heatmap${q}`);
+      const data = await res.json();
+      allCells = data.cells || [];
+
+      heatLayer.clearLayers();
+      let fast = 0, mod = 0, poor = 0, totalSamples = 0, totalOutages = 0;
+
+      allCells.forEach((c) => {
+        totalSamples += c.sample_count;
+        totalOutages += c.outage_count;
+        if (c.quality_score >= 75) fast++;
+        else if (c.quality_score >= 40) mod++;
+        else poor++;
+
+        const color = qColor(c.quality_score);
+        L.circle([c.center_lat, c.center_lng], {
+          radius: 90,
+          color: color,
+          fillColor: color,
+          fillOpacity: 0.18,
+          weight: 1.2,
+        }).addTo(heatLayer);
+
+        const icon = L.divIcon({
+          className: "",
+          iconSize: [30, 30],
+          iconAnchor: [15, 15],
+          html: `<div class="cluster-badge">${Math.round(c.quality_score)}<span class="cluster-dot" style="background:${color}"></span></div>`,
+        });
+        L.marker([c.center_lat, c.center_lng], { icon })
+          .on("click", () => {
+            selectZone(c);
+            map.flyTo([c.center_lat, c.center_lng], 15, { duration: 0.5 });
+          })
+          .addTo(heatLayer);
+      });
+
+      document.getElementById("fastCount").textContent = fast;
+      document.getElementById("modCount").textContent = mod;
+      document.getElementById("poorCount").textContent = poor;
+      document.getElementById("totalProbesChip").textContent = `${totalSamples} probes`;
+      document.getElementById("subStatus").textContent = `${allCells.length} active OSM zones`;
+
+      // Left Zone Quality Bars
+      const sorted = [...allCells].sort((a, b) => b.sample_count - a.sample_count).slice(0, 6);
+      const listEl = document.getElementById("zoneList");
+      listEl.innerHTML = sorted.length
+        ? sorted.map((c, idx) => `
+            <div class="zone-row" onclick="focusIdx(${idx})">
+              <div class="zone-row-top">
+                <span>${c.provider_name}</span>
+                <span style="color:${qColor(c.quality_score)}">${Math.round(c.quality_score)}%</span>
+              </div>
+              <div class="bar-track">
+                <div class="bar-fill" style="width:${Math.min(100, c.quality_score)}%;background:${qColor(c.quality_score)}"></div>
+              </div>
+            </div>
+          `).join("")
+        : `<div class="brand-sub">No zones reported yet.</div>`;
+
+      window.__topZones = sorted;
+      if (sorted.length && document.getElementById("cardTitle").textContent === "Select a zone") {
+        selectZone(sorted[0]);
+      }
+
+      const alertEl = document.getElementById("outageAlert");
+      if (totalOutages > 0) {
+        alertEl.style.display = "block";
+        alertEl.textContent = `${totalOutages} outage events logged across mapped zones.`;
+      } else {
+        alertEl.style.display = "none";
+      }
+    }
+
+    window.focusIdx = (idx) => {
+      const c = (window.__topZones || [])[idx];
+      if (!c) return;
+      selectZone(c);
+      map.flyTo([c.center_lat, c.center_lng], 15.5, { duration: 0.5 });
+    };
+
+    async function loadHourly() {
+      const base = document.getElementById("apiUrl").value.replace(/\/$/, "");
+      try {
+        const res = await fetch(`${base}/api/hourly`);
+        const data = await res.json();
+        const rows = data.hourly || [];
+        const buckets = new Array(12).fill(0);
+        rows.forEach((r) => {
+          const slot = Math.floor((r.hour_of_day || 0) / 2) % 12;
+          buckets[slot] += r.samples || 0;
+        });
+        const max = Math.max(1, ...buckets);
+        const peakIdx = buckets.indexOf(Math.max(...buckets));
+        document.getElementById("hourlyBars").innerHTML = buckets
+          .map((v, i) => `<div class="h-bar ${i === peakIdx && v > 0 ? "peak" : ""}" style="height:${Math.max(16, (v / max) * 100)}%"></div>`)
+          .join("");
+        const total = buckets.reduce((a, b) => a + b, 0);
+        document.getElementById("hourlyMeta").textContent = total ? `${total} recent samples` : "No hourly samples yet";
+      } catch (_) {}
+    }
+
+    function locateUser() {
+      const gpsLine = document.getElementById("userGpsLine");
+      if (!navigator.geolocation) {
+        gpsLine.textContent = "GPS not supported in this browser";
+        return;
+      }
+      gpsLine.textContent = "Requesting browser location permission...";
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const { latitude, longitude, accuracy } = pos.coords;
+          gpsLine.textContent = `You: ${latitude.toFixed(5)}, ${longitude.toFixed(5)} (±${Math.round(accuracy)}m)`;
+          userLayer.clearLayers();
+          L.circle([latitude, longitude], {
+            radius: Math.min(120, Math.max(15, accuracy)),
+            color: "#f97316",
+            fillColor: "#f97316",
+            fillOpacity: 0.14,
+            weight: 1.5,
+          }).addTo(userLayer);
+          L.circleMarker([latitude, longitude], {
+            radius: 8,
+            color: "#ffffff",
+            weight: 3,
+            fillColor: "#f97316",
+            fillOpacity: 1,
+          }).addTo(userLayer).bindPopup("<strong>Your Exact Location</strong>");
+          map.flyTo([latitude, longitude], 15.5, { duration: 0.6 });
+        },
+        (err) => {
+          gpsLine.textContent = `Location denied (${err.message})`;
+        },
+        { enableHighAccuracy: true, timeout: 10000 }
+      );
+    }
+
+    function updateClock() {
+      const now = new Date();
+      document.getElementById("liveClock").textContent =
+        "Live • " + now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    }
+
+    async function loadAll() {
+      updateClock();
+      await Promise.all([loadHeatmap(), loadHourly()]);
+    }
+
+    document.querySelectorAll("#netTabs .seg-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#netTabs .seg-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        activeNet = btn.dataset.net;
+        loadHeatmap();
+      });
+    });
+
+    loadAll();
+    setInterval(loadAll, 8000);
+  </script>
+</body>
+</html>

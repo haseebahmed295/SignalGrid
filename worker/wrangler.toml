@@ -1,0 +1,9 @@
+name = "signalgrid-worker"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+[vars]
+ENV = "production"
+SUPABASE_URL = "https://kwvdbzpaaychjmoihmec.supabase.co"
+# Set SUPABASE_SERVICE_ROLE_KEY (your sb_secret_... or service_role key) via:
+#   npx wrangler secret put SUPABASE_SERVICE_ROLE_KEY

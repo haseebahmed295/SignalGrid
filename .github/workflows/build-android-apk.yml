@@ -1,0 +1,55 @@
+name: Build SignalGrid Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'mobile_flutter/**'
+      - '.github/workflows/build-android-apk.yml'
+  pull_request:
+    branches: [ main, master ]
+    paths:
+      - 'mobile_flutter/**'
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    name: Analyze, Test & Build Release APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile_flutter
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install Flutter dependencies
+        run: flutter pub get
+
+      - name: Run static analysis & widget tests
+        run: |
+          flutter analyze --no-fatal-infos
+          flutter test
+
+      - name: Build Android Release APK
+        run: flutter build apk --release
+
+      - name: Upload Release APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SignalGrid-Android-APK
+          path: mobile_flutter/build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 30
