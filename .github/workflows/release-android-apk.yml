@@ -1,0 +1,126 @@
+name: Release SignalGrid Android APK
+
+on:
+  workflow_run:
+    workflows: [ "Build SignalGrid Android APK" ]
+    types: [ completed ]
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Optional Build SignalGrid Android APK run ID (defaults to latest successful run)"
+        required: false
+        type: string
+      release_tag:
+        description: "GitHub Release tag to create or update"
+        required: false
+        default: "latest"
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish-apk-release:
+    name: Publish APK to GitHub Release
+    runs-on: ubuntu-latest
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request')
+
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+
+    steps:
+      - name: Resolve source build run
+        id: resolve
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_run" ]; then
+            RUN_ID="${{ github.event.workflow_run.id }}"
+            COMMIT_SHA="${{ github.event.workflow_run.head_sha }}"
+            TAG="latest"
+          else
+            TAG="${{ inputs.release_tag }}"
+            TAG="${TAG:-latest}"
+            if [ -n "${{ inputs.run_id }}" ]; then
+              RUN_ID="${{ inputs.run_id }}"
+              COMMIT_SHA=$(gh run view "$RUN_ID" --json headSha --jq '.headSha')
+            else
+              RUN_JSON=$(gh run list \
+                --workflow="build-android-apk.yml" \
+                --status=success \
+                --limit=20 \
+                --json databaseId,headSha,event \
+                --jq '[.[] | select(.event != "pull_request")][0]')
+
+              if [ -z "$RUN_JSON" ] || [ "$RUN_JSON" = "null" ]; then
+                echo "Error: No successful non-PR run found for build-android-apk.yml."
+                exit 1
+              fi
+
+              RUN_ID=$(echo "$RUN_JSON" | jq -r '.databaseId')
+              COMMIT_SHA=$(echo "$RUN_JSON" | jq -r '.headSha')
+            fi
+          fi
+
+          SHORT_SHA="${COMMIT_SHA:0:7}"
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "commit_sha=$COMMIT_SHA" >> "$GITHUB_OUTPUT"
+          echo "short_sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Resolved build run $RUN_ID (commit $SHORT_SHA) -> release tag '$TAG'"
+
+      - name: Download built APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: SignalGrid-Android-APK
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ steps.resolve.outputs.run_id }}
+          path: release-assets
+
+      - name: Extract and prepare APK for mobile download
+        run: |
+          APK_PATH=$(find release-assets -type f -name '*.apk' | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            echo "Error: No .apk file found inside downloaded SignalGrid-Android-APK artifact."
+            ls -la release-assets
+            exit 1
+          fi
+
+          cp "$APK_PATH" "release-assets/SignalGrid.apk"
+          ls -lh "release-assets/SignalGrid.apk"
+
+      - name: Publish APK to GitHub Release
+        run: |
+          TAG="${{ steps.resolve.outputs.tag }}"
+          RUN_ID="${{ steps.resolve.outputs.run_id }}"
+          COMMIT_SHA="${{ steps.resolve.outputs.commit_sha }}"
+          SHORT_SHA="${{ steps.resolve.outputs.short_sha }}"
+          BUILD_TIME="$(date -u '+%Y-%m-%d %H:%M UTC')"
+
+          NOTES=$(cat <<EOF
+          ## SignalGrid Android APK
+
+          Tap **SignalGrid.apk** below on your Android phone to download and install directly (no unzipping required).
+
+          - **Commit:** \`${SHORT_SHA}\`
+          - **Updated:** ${BUILD_TIME}
+          - **Build Run:** https://github.com/${GH_REPO}/actions/runs/${RUN_ID}
+          EOF
+          )
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/SignalGrid.apk --clobber
+            gh release edit "$TAG" \
+              --title "SignalGrid Android APK (${TAG})" \
+              --notes "$NOTES" \
+              --latest
+          else
+            gh release create "$TAG" release-assets/SignalGrid.apk \
+              --target "$COMMIT_SHA" \
+              --title "SignalGrid Android APK (${TAG})" \
+              --notes "$NOTES" \
+              --latest
+          fi
